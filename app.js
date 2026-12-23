@@ -5,6 +5,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const SIN=/[\u0D80-\u0DFF]/;               // used only to migrate old saved names
 const KEY='expenses_v1',CK='cats_v1',AK='accts_v1',CUR='acct_cur';
+const IK='bank_inbox_v1',SEEN='bank_seen_v1',BMAP='bank_acct_map',SURL='bank_sync_url';
 const LS={
   get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
@@ -26,7 +27,7 @@ const EMOJIS=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(
 const AEMOJIS=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('💵🏦💳👛🪙💰🐷🏧📱💼🏠🚗✈️🎓🛒🎁📈🧾🎯🍽️💡🏥🎮👶🐶')].map(x=>x.segment);
 
 const now0=new Date();
-const S={tx:[],C:defCats(),A:defAccts(),acc:'a1',type:'e',cat:'e0',view:'home',
+const S={tx:[],inbox:[],C:defCats(),A:defAccts(),acc:'a1',type:'e',cat:'e0',view:'home',
   mo:new Date(now0.getFullYear(),now0.getMonth(),1),editC:false,smode:'m'};
 
 const acctOf=id=>S.A.find(a=>a.id===id)||S.A[0];
@@ -46,6 +47,7 @@ function load(){
   const a=LS.get(AK,null);if(Array.isArray(a)&&a.length)S.A=a;
   defAccts().forEach(x=>{if(!S.A.find(y=>y.id===x.id))S.A.push(x)});
   fixNames(S.A,defAccts());
+  const ib=LS.get(IK,[]);S.inbox=(Array.isArray(ib)?ib:[]).filter(p=>p&&p.pid&&Number.isFinite(p.amt));
   const cur=LS.get(CUR,'a1');S.acc=S.A.find(x=>x.id===cur)?cur:'a1';
 }
 function mirror(){ // copy to IndexedDB so the service worker can build notifications
@@ -54,7 +56,7 @@ function mirror(){ // copy to IndexedDB so the service worker can build notifica
     idbSet('tx',S.tx);idbSet('catmap',cm);idbSet('accts',S.A);
   }catch(e){}
 }
-function persist(key,val){if(!LS.set(key,val))toast('Could not save data');mirror()}
+function persist(key,val){const ok=LS.set(key,val);if(!ok)toast('Could not save data');mirror();return ok}
 const saveTx=()=>persist(KEY,S.tx),saveCats=()=>persist(CK,S.C),saveAccts=()=>persist(AK,S.A);
 
 /* ================= UI helpers ================= */
@@ -126,7 +128,7 @@ function render(){
   $('#today').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
   const lbl=S.mo.toLocaleDateString('en-US',{year:'numeric',month:'long'});
   $$('.mLbl').forEach(e=>e.textContent=lbl);
-  renderAccounts();renderHome();renderHistory();renderStat();renderCats();
+  renderBank();renderAccounts();renderHome();renderHistory();renderStat();renderCats();
 }
 function go(v){
   S.view=v;
@@ -176,6 +178,7 @@ async function removeCat(id){
 function settingsSheet(){
   sheet(`<h3>Settings</h3>
     <button class="btn g" data-a="manage">Manage accounts</button>
+    <button class="btn g" data-a="sync">🏦 Bank SMS auto-sync</button>
     <button class="btn g" data-a="notif">🔔 Enable month-end notifications</button>
     <button class="btn g" data-a="ntest">🔔 Send a test notification</button>
     <button class="btn g" data-a="export">Back up data (download)</button>
@@ -234,6 +237,136 @@ function importData(file){
   r.readAsText(file);
 }
 
+/* ---- bank SMS inbox: messages wait here until you confirm them ---- */
+let syncing=null,syncErr='',syncAt=null;
+const bankSeen=()=>{const s=LS.get(SEEN,{});return{ids:s.ids||[],sigs:s.sigs||[]}};
+const saveSeen=s=>LS.set(SEEN,{ids:s.ids.slice(-500),sigs:s.sigs.slice(-500)});
+const signed=p=>(p.type==='e'?'−':'+')+money(p.amt);
+
+function addPending(p,ts){
+  const sig=[p.type,p.amt,p.bal,p.no].join('|');
+  // only a warning: two real transactions can produce the same text
+  const dup=S.inbox.some(x=>x.sig===sig)||bankSeen().sigs.includes(sig);
+  const pid='p'+Date.now()+Math.random().toString(36).slice(2,7);
+  S.inbox.push({...p,sig,dup,pid,date:ymd(new Date(ts||Date.now()))});
+  return pid;
+}
+function dropPending(p){
+  S.inbox=S.inbox.filter(x=>x.pid!==p.pid);LS.set(IK,S.inbox);
+  const s=bankSeen();s.sigs.push(p.sig);saveSeen(s);
+}
+function renderBank(){
+  const n=S.inbox.length,box=$('#bankBox'),badge=$('#nb');
+  badge.textContent=n;badge.hidden=!n;box.hidden=!n&&!syncErr;
+  box.innerHTML=(syncErr?'<button class="warn" data-a="sync">⚠️ Bank sync failed. Tap to check.</button>':'')
+    +(n?`<b>🏦 ${n} bank message${n>1?'s':''} to confirm</b>`+S.inbox.map(p=>
+      `<button class="item brow" data-bp="${esc(p.pid)}"><span class="ic">${p.type==='e'?'📤':'📥'}</span><span class="m"><b>${esc(p.kind)}</b><span>${fmtDate(p.date)}${p.dup?' • ⚠️ possible duplicate':''}</span></span><span class="amt ${p.type}">${signed(p)}</span></button>`).join(''):'');
+}
+function reviewSheet(pid){
+  const p=S.inbox.find(x=>x.pid===pid);if(!p){closeSheet();return}
+  const map=LS.get(BMAP,{}),has=id=>S.A.some(a=>a.id===id);
+  let acc=has(map[p.no])?map[p.no]:has('a2')?'a2':S.acc,cat=null;
+  const cats=[...S.C[p.type]];
+  if(!cats.some(c=>c.nm.toLowerCase()==='other'))cats.push({id:'other',ic:'📦',nm:'Other'});
+  sheet(`<h3>Confirm bank message</h3>
+    <div class="st"><span>${esc(p.kind)}</span><b class="amt ${p.type}">${signed(p)}</b></div>
+    <p class="sm">A/C …${esc(p.no)} • Bank balance ${money(p.bal)}</p>
+    ${p.dup?'<p class="warn">⚠️ Same as an earlier message. Check that it is not already recorded.</p>':''}
+    <label>Account</label><div class="seg scroll" id="bkAcc"></div>
+    <label>${p.type==='e'?'What was it spent on?':'Where did it come from?'}</label><div class="cats" id="bkCats"></div>
+    <label for="bkNote">Note</label><input id="bkNote" type="text" maxlength="60" placeholder="e.g. Lunch" autocomplete="off">
+    <label for="bkDate">Date</label><input id="bkDate" type="date" value="${esc(p.date)}">
+    <button class="btn" id="bkOk">Confirm</button>
+    <button class="btn g" id="bkLater">Later</button>
+    <button class="btn d" id="bkDel">Remove without saving</button>`);
+  const drawAcc=()=>$('#bkAcc').innerHTML=S.A.map(a=>`<button class="${a.id===acc?'on':''}" data-ba="${esc(a.id)}">${esc(a.ic)} ${esc(a.nm)}</button>`).join('');
+  const drawCats=()=>$('#bkCats').innerHTML=cats.map(c=>`<button class="${c.id===cat?'on':''}" data-bc="${esc(c.id)}"><span>${esc(c.ic)}</span>${esc(c.nm)}</button>`).join('');
+  drawAcc();drawCats();
+  $('#bkAcc').onclick=e=>{const b=e.target.closest('button');if(b){acc=b.dataset.ba;drawAcc()}};
+  $('#bkCats').onclick=e=>{const b=e.target.closest('button');if(b){cat=b.dataset.bc;drawCats()}};
+  const next=()=>{render();if(S.inbox.length)reviewSheet(S.inbox[0].pid);else closeSheet()};
+  $('#bkLater').onclick=closeSheet;
+  $('#bkOk').onclick=()=>{
+    if(!cat){toast('Pick a category');return}
+    S.tx.push({id:Date.now(),type:p.type,cat,acct:acc,amt:p.amt,note:$('#bkNote').value.trim(),date:$('#bkDate').value||p.date});
+    if(!saveTx()){S.tx.pop();return}
+    map[p.no]=acc;LS.set(BMAP,map);dropPending(p);toast('Saved');next();
+  };
+  $('#bkDel').onclick=async()=>{
+    if(await confirmBox('Remove this message?','It will not be added to any account.','Remove',true)){dropPending(p);next()}
+    else reviewSheet(pid);
+  };
+}
+function smsSheet(){
+  sheet(`<h3>Add from bank SMS</h3><p class="sm">Copy one or more BOC messages and paste them here.</p>
+    <textarea id="bkText" rows="6" placeholder="Transfer Credit Rs 1803.75 To A/C No …"></textarea>
+    <button class="btn g" id="bkClip">📋 Paste from clipboard</button>
+    <button class="btn" id="bkRead">Read messages</button>
+    <button class="btn g" data-a="close">Cancel</button>`);
+  $('#bkClip').onclick=async()=>{
+    try{$('#bkText').value=await navigator.clipboard.readText()}
+    catch(e){toast('Long-press the box and choose Paste');$('#bkText').focus()}
+  };
+  $('#bkRead').onclick=()=>{
+    const found=parseBankSms($('#bkText').value);
+    if(!found.length){toast('No bank transaction found');return}
+    const ids=found.map(p=>addPending(p));
+    LS.set(IK,S.inbox);render();reviewSheet(ids[0]);
+  };
+}
+
+/* ---- auto-sync: the iPhone shortcut drops each SMS in your Apps Script, the app collects them ---- */
+async function fetchJson(url){
+  const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),20000);
+  try{return await(await fetch(url,{cache:'no-store',signal:ctl.signal})).json()}finally{clearTimeout(t)}
+}
+async function pullBank(url){
+  let added=0;
+  try{
+    const d=await fetchJson(url);
+    if(!Array.isArray(d.items))throw new Error(d.error==='key'?'The key in the link is wrong.':'Unexpected reply from the link.');
+    const seen=bankSeen(),done=[];let bad=0;
+    d.items.forEach(m=>{
+      if(!seen.ids.includes(m.id)){
+        const p=parseBankSms(m.text)[0];
+        if(!p){bad++;return} // left on the server, nothing is lost
+        addPending(p,m.ts);seen.ids.push(m.id);added++;
+      }
+      done.push(m.id);
+    });
+    // clear the server copy only after the messages are safely stored here
+    if(added&&!LS.set(IK,S.inbox))throw new Error('Could not save data on this phone.');
+    saveSeen(seen);
+    if(done.length){const u=new URL(url);u.searchParams.set('ack',done.join(','));await fetchJson(u).catch(()=>{})}
+    syncErr=bad?bad+' message(s) could not be read.':'';
+  }catch(e){syncErr=e instanceof TypeError||e.name==='AbortError'||e.name==='SyntaxError'?'Could not reach the link.':e.message}
+  syncAt=new Date();renderBank();
+  if(added)toast(added+' new bank message'+(added>1?'s':''));
+}
+function syncBank(){
+  const url=LS.get(SURL,'');
+  if(!url||!navigator.onLine)return Promise.resolve();
+  return syncing||(syncing=pullBank(url).finally(()=>syncing=null));
+}
+function syncSheet(){
+  sheet(`<h3>Bank SMS auto-sync</h3><p class="sm">Paste your Google Apps Script link. It ends with ?key=… Setup steps are in BANK-SMS-SETUP.md.</p>
+    <label for="bkUrl">Sync link</label><input id="bkUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec?key=…" value="${esc(LS.get(SURL,''))}" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p class="sm" id="bkStat"></p>
+    <button class="btn" id="bkSave">Save and check now</button>
+    <button class="btn g" data-a="close">Done</button>`);
+  const status=()=>{const el=$('#bkStat');if(el)el.textContent=syncAt?'Last check '+syncAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+': '+(syncErr||'OK'):''};
+  status();
+  $('#bkSave').onclick=async()=>{
+    const url=$('#bkUrl').value.trim();
+    if(url&&!/^https:\/\/.+[?&]key=./.test(url)){toast('Link must start with https:// and contain ?key=');return}
+    LS.set(SURL,url);syncErr='';syncAt=null;renderBank();status();
+    if(!url){toast('Auto-sync turned off');return}
+    if(!navigator.onLine){toast('Saved. You are offline.');return}
+    $('#bkStat').textContent='Checking…';
+    await syncing;await syncBank();status();
+  };
+}
+
 /* ---- notifications ---- */
 const swReg=()=>navigator.serviceWorker?navigator.serviceWorker.ready:null;
 async function regPeriodic(reg){try{if(reg&&'periodicSync' in reg)await reg.periodicSync.register('month-end',{minInterval:12*3600*1000})}catch(e){}}
@@ -288,6 +421,7 @@ document.addEventListener('click',e=>{
   const d=b.dataset;
   if(d.v)go(d.v);
   else if(d.ea)accountSheet(d.ea,true);
+  else if(d.bp)reviewSheet(d.bp);
   else if(d.ac){S.acc=d.ac;LS.set(CUR,S.acc);render()}
   else if(d.t){S.type=d.t;$$('#tSeg button').forEach(x=>x.classList.toggle('on',x===b));renderCats()}
   else if(d.sm){S.smode=d.sm;$$('#sSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#sMo').hidden=S.smode==='r';$('#sRg').hidden=S.smode==='m';renderStat()}
@@ -302,6 +436,8 @@ document.addEventListener('click',e=>{
     case'save':saveTransaction();break;
     case'del':deleteTx(d.id);break;
     case'manage':manageSheet();break;
+    case'sms':smsSheet();break;
+    case'sync':syncSheet();break;
     case'newacc':accountSheet();break;
     case'newacc2':accountSheet(null,true);break;
     case'notif':enableNotif();break;
@@ -319,7 +455,7 @@ $('#rF').onchange=$('#rT').onchange=renderStat;
 
 /* app-like behaviour: no pinch zoom, no context menu */
 ['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,e=>e.preventDefault()));
-document.addEventListener('contextmenu',e=>{if(!e.target.closest('input'))e.preventDefault()});
+document.addEventListener('contextmenu',e=>{if(!e.target.closest('input,textarea'))e.preventDefault()});
 
 /* ================= init ================= */
 load();
@@ -327,8 +463,9 @@ setTheme(document.documentElement.dataset.theme);
 {const n=new Date();$('#rF').value=ymd(new Date(n.getFullYear(),n.getMonth(),1));$('#rT').value=ymd(n);$('#aDate').value=ymd(n)}
 render();mirror();
 
-addEventListener('online',checkNet);addEventListener('offline',checkNet);
-document.addEventListener('visibilitychange',async()=>{if(!document.hidden){checkNet();render();monthEndMsg();const r=await swReg();if(r)runCheck(r)}});
+addEventListener('online',checkNet);addEventListener('offline',checkNet);addEventListener('online',syncBank);
+setInterval(()=>{if(!document.hidden)syncBank()},60000);syncBank();
+document.addEventListener('visibilitychange',async()=>{if(!document.hidden){checkNet();render();syncBank();monthEndMsg();const r=await swReg();if(r)runCheck(r)}});
 setInterval(checkNet,30000);checkNet();
 
 if('serviceWorker' in navigator){

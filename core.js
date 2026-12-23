@@ -4,6 +4,20 @@ async function idbGet(k){const d=await idb();return new Promise(res=>{const q=d.
 async function idbSet(k,v){const d=await idb();return new Promise(res=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>res()})}
 const fmtRs=n=>'Rs. '+Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
 
+/* Bank (BOC) SMS -> one {type,amt,bal,no,kind} per transaction found. A message without
+   "Balance available" (OTPs etc.) is ignored. */
+function parseBankSms(text){
+  const s=String(text||'').replace(/\s+/g,' '),num=v=>+v.replace(/,/g,'');
+  const hits=[...s.matchAll(/Rs\.? ?([\d,]+(?:\.\d+)?) (To|From) A\/C ?(?:No)?\.? ?:? ?([X*\d]+)/gi)];
+  return hits.map((m,k)=>{
+    const before=s.slice(k?hits[k-1].index+hits[k-1][0].length:0,m.index);
+    const after=s.slice(m.index+m[0].length,k+1<hits.length?hits[k+1].index:s.length);
+    const bal=after.match(/Balance available Rs\.? ?(-?[\d,]+(?:\.\d+)?)/i);
+    return{type:m[2].toLowerCase()==='to'?'i':'e',amt:num(m[1]),bal:bal?num(bal[1]):null,
+      no:(m[3].match(/\d*$/)||[''])[0],kind:before.split(/BOC|\. |- /i).pop().trim().slice(-40)||'Bank transaction'};
+  }).filter(p=>p.amt>0&&p.bal!==null);
+}
+
 function monthSummary(tx,cm,mk,accts){
   const l=tx.filter(t=>t.date.startsWith(mk));let i=0,e=0;const by={};
   l.forEach(t=>{if(t.type==='i')i+=t.amt;else{e+=t.amt;by[t.cat]=(by[t.cat]||0)+t.amt}});

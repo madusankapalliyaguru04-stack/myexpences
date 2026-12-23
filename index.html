@@ -65,6 +65,7 @@
 
   <main id="main">
     <section class="view on" id="v-home">
+      <div class="card" id="bankBox" hidden></div>
       <div class="accs" id="hAcc"></div>
       <div class="card bal">
         <div class="l" id="hLbl"></div>
@@ -89,6 +90,7 @@
         <label for="aDate">Date</label>
         <input id="aDate" type="date">
         <button class="btn" data-a="save">Save</button>
+        <button class="btn g" data-a="sms">📋 Add from bank SMS</button>
       </div>
     </section>
 
@@ -111,7 +113,7 @@
   </main>
 
   <nav>
-    <button class="on" data-v="home"><i>🏠</i>Home</button>
+    <button class="on" data-v="home"><i>🏠</i>Home<em class="nb" id="nb" hidden></em></button>
     <button data-v="hist"><i>🧾</i>History</button>
     <button class="add" data-v="add"><i>＋</i>Add</button>
     <button data-v="stat"><i>📊</i>Summary</button>
