@@ -68,6 +68,9 @@ Transfer Credit Rs 1.00 To A/C No XXXXXXXXXX533. Balance available Rs 1.00 - Tha
 1. SMS එක එනවා. Shortcut එක ඉබේම දුවනවා.
 2. App එක open කරනවා. Home එකේ මැසේජ් එක තියෙනවා.
 3. Tap කරලා **Account**, **category** (මොකටද ගියේ / කොහෙන්ද ආවේ), note තෝරලා **Confirm**.
+   - ඔයාගේම account දෙකක් අතර මාරු කරපු එකක් නම් **Internal** තෝරලා අනිත් account එක තෝරන්න. Income / expense එකට එකතු වෙන්නේ නැහැ.
+   - වෙන කෙනෙක්ට යවපු එකක් නම් **External** තෝරන්න. ඒක expense එකක් විදියට ගණන් වෙනවා.
+   - Transfer එකකට bank දෙකෙන්ම මැසේජ් ආවොත්, දෙවෙනි එකේදී app එක "Already recorded" කියලා පෙන්නනවා. ඒකත් Confirm කරන්න, දෙපාරක් එකතු වෙන්නේ නැහැ.
 4. එතකොට තමයි account එකේ ගාණ අඩු හෝ වැඩි වෙන්නේ.
 
 ## දැනගන්න ඕන දේවල්

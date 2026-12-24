@@ -19,17 +19,18 @@ function parseBankSms(text){
 }
 
 function monthSummary(tx,cm,mk,accts){
-  const l=tx.filter(t=>t.date.startsWith(mk));let i=0,e=0;const by={};
-  l.forEach(t=>{if(t.type==='i')i+=t.amt;else{e+=t.amt;by[t.cat]=(by[t.cat]||0)+t.amt}});
+  const l=tx.filter(t=>t.date.startsWith(mk));let i=0,e=0,tr=0;const by={};
+  l.forEach(t=>{if(t.type==='t')tr+=t.amt;else if(t.type==='i')i+=t.amt;else{e+=t.amt;by[t.cat]=(by[t.cat]||0)+t.amt}});
   const top=Object.keys(by).sort((a,b)=>by[b]-by[a])[0];
   const [y,m]=mk.split('-');
   const name=new Date(+y,+m-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});
   const lines=['Income '+fmtRs(i)+' • Spent '+fmtRs(e)+' • Balance '+fmtRs(i-e)];
   (accts||[]).forEach(a=>{
     let ai=0,ae=0;
-    l.filter(t=>(t.acct||'a1')===a.id).forEach(t=>{if(t.type==='i')ai+=t.amt;else ae+=t.amt});
+    l.filter(t=>t.type!=='t'&&(t.acct||'a1')===a.id).forEach(t=>{if(t.type==='i')ai+=t.amt;else ae+=t.amt});
     if(ai||ae)lines.push(a.nm+': in '+fmtRs(ai)+' • out '+fmtRs(ae));
   });
+  if(tr)lines.push('Internal transfers '+fmtRs(tr)+' (not counted)');
   if(top)lines.push('Top spending: '+(cm[top]||'Other')+' ('+fmtRs(by[top])+')');
   return{title:'Monthly summary – '+name,body:lines.join('\n')};
 }

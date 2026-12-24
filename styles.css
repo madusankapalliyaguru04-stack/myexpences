@@ -109,3 +109,14 @@ textarea{resize:vertical;margin-top:10px}
 .warn{display:block;width:100%;border:0;background:none;text-align:left;color:var(--ex);font-size:13px;font-weight:600;padding:6px 0;cursor:pointer}
 nav button{position:relative}
 .nb{position:absolute;top:0;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ex);color:#fff;font-size:11px;font-weight:700;font-style:normal;line-height:18px}
+
+/* ---- transfers ---- */
+.acard.wide{grid-column:1/-1}
+.itx{flex:1;min-width:0;display:flex;align-items:center;gap:12px;border:0;background:none;padding:0;text-align:left;cursor:pointer}
+.amt.t{color:var(--mu)}
+.bal .tr{margin-top:12px;font-size:12px;opacity:.85}
+.hint{margin:-6px 2px 12px;font-size:13px}
+.seg.tabs button{padding:10px 2px;font-size:13px}
+#tSeg button{padding:10px 4px}
+.chk{display:flex;gap:10px;align-items:flex-start;color:var(--tx);background:var(--acs);border-radius:14px;padding:12px}
+.chk input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--ac)}

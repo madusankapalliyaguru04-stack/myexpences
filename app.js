@@ -4,7 +4,7 @@
 /* ================= helpers ================= */
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const SIN=/[\u0D80-\u0DFF]/;               // used only to migrate old saved names
-const KEY='expenses_v1',CK='cats_v1',AK='accts_v1',CUR='acct_cur';
+const KEY='expenses_v1',CK='cats_v1',AK='accts_v1',CUR='acct_cur',SCOPE='acct_scope';
 const IK='bank_inbox_v1',SEEN='bank_seen_v1',BMAP='bank_acct_map',SURL='bank_sync_url';
 const LS={
   get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},
@@ -27,21 +27,31 @@ const EMOJIS=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(
 const AEMOJIS=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment('💵🏦💳👛🪙💰🐷🏧📱💼🏠🚗✈️🎓🛒🎁📈🧾🎯🍽️💡🏥🎮👶🐶')].map(x=>x.segment);
 
 const now0=new Date();
-const S={tx:[],inbox:[],C:defCats(),A:defAccts(),acc:'a1',type:'e',cat:'e0',view:'home',
+/* Transaction types: 'i' money from outside, 'e' money to outside (ext:true = sent as a transfer),
+   't' internal transfer acct -> to between own accounts: moves balances, never income or expense.
+   S.sc is the account being viewed ('all' = every account), S.acc/S.to are the ones used by Add. */
+const S={tx:[],inbox:[],C:defCats(),A:defAccts(),sc:'all',acc:'a1',to:'a2',stab:'o',type:'e',cat:'e0',view:'home',
   mo:new Date(now0.getFullYear(),now0.getMonth(),1),editC:false,smode:'m'};
 
-const acctOf=id=>S.A.find(a=>a.id===id)||S.A[0];
-const txOf=()=>S.tx.filter(t=>(t.acct||'a1')===S.acc);
+const acctOf=id=>S.A.find(a=>a.id===id)||{id,ic:'🗑️',nm:'Deleted account'};
+const touches=(t,id)=>t.acct===id||(t.type==='t'&&t.to===id);
+const txOf=()=>S.sc==='all'?S.tx:S.tx.filter(t=>touches(t,S.sc));
+const effect=(t,id)=>t.type==='t'?(t.to===id?t.amt:t.acct===id?-t.amt:0):t.acct!==id?0:t.type==='i'?t.amt:-t.amt;
+const balOf=id=>S.tx.reduce((s,t)=>s+effect(t,id),0);
+const route=t=>acctOf(t.acct).nm+' → '+acctOf(t.to).nm;
+const catKey=()=>S.type==='i'?'i':'e';
 const cof=t=>(S.C[t.type]||[]).find(c=>c.id===t.cat)||{ic:'📦',nm:'Other'};
-const sums=l=>{let i=0,e=0;l.forEach(t=>t.type==='i'?i+=t.amt:e+=t.amt);return{i,e}};
+const sums=l=>{const s={i:0,e:0,t:0,x:0};l.forEach(t=>{s[t.type]+=t.amt;if(t.type==='e'&&t.ext)s.x+=t.amt});return s};
 const sorted=l=>[...l].sort((a,b)=>b.date.localeCompare(a.date)||(+b.id||0)-(+a.id||0));
 
 /* ================= storage ================= */
 function fixNames(list,defs){list.forEach(x=>{const d=defs.find(d=>d.id===x.id);if(d&&SIN.test(x.nm))x.nm=d.nm})}
+const cleanTx=list=>list.filter(t=>t&&typeof t.date==='string'&&Number.isFinite(+t.amt)&&
+    (t.type==='e'||t.type==='i'||(t.type==='t'&&t.acct&&t.to&&t.acct!==t.to)))
+  .map(t=>({...t,amt:+t.amt,cat:typeof t.cat==='number'?t.type+t.cat:t.cat,acct:t.acct||'a1'}));
 function load(){
   const raw=LS.get(KEY,[]);
-  S.tx=(Array.isArray(raw)?raw:[]).filter(t=>t&&typeof t.date==='string'&&Number.isFinite(+t.amt)&&(t.type==='e'||t.type==='i'))
-    .map(t=>({...t,amt:+t.amt,cat:typeof t.cat==='number'?t.type+t.cat:t.cat,acct:t.acct||'a1'}));
+  S.tx=cleanTx(Array.isArray(raw)?raw:[]);
   const c=LS.get(CK,null);if(c&&Array.isArray(c.e)&&Array.isArray(c.i))S.C=c;
   const d=defCats();fixNames(S.C.e,d.e);fixNames(S.C.i,d.i);
   const a=LS.get(AK,null);if(Array.isArray(a)&&a.length)S.A=a;
@@ -49,6 +59,7 @@ function load(){
   fixNames(S.A,defAccts());
   const ib=LS.get(IK,[]);S.inbox=(Array.isArray(ib)?ib:[]).filter(p=>p&&p.pid&&Number.isFinite(p.amt));
   const cur=LS.get(CUR,'a1');S.acc=S.A.find(x=>x.id===cur)?cur:'a1';
+  const sc=LS.get(SCOPE,'all');S.sc=S.A.find(x=>x.id===sc)?sc:'all';
 }
 function mirror(){ // copy to IndexedDB so the service worker can build notifications
   try{
@@ -75,19 +86,28 @@ function confirmBox(title,msg,okLabel,danger){
 }
 
 /* ================= rendering ================= */
-const itemHTML=t=>{const c=cof(t);
-  return`<div class="item"><div class="ic">${esc(c.ic)}</div><div class="m"><b>${esc(t.note||c.nm)}</b><span>${esc(c.nm)} • ${fmtDate(t.date)}</span></div><div class="amt ${t.type}">${t.type==='e'?'−':'+'}${money(t.amt)}</div><button class="del" data-a="del" data-id="${esc(t.id)}" aria-label="Delete transaction">✕</button></div>`};
+const itemHTML=t=>{
+  const c=cof(t),tr=t.type==='t',v=S.sc==='all'?0:effect(t,S.sc);
+  const ic=tr?'🔁':c.ic,nm=tr?route(t):c.nm;
+  const sub=[t.note?nm:'',tr?'Internal':S.sc==='all'?acctOf(t.acct).nm:'',t.ext?'External':'',fmtDate(t.date)].filter(Boolean).join(' • ');
+  const sign=tr?(v>0?'+':v<0?'−':''):t.type==='e'?'−':'+';
+  return`<div class="item"><button class="itx" data-tx="${esc(t.id)}"><span class="ic">${esc(ic)}</span><span class="m"><b>${esc(t.note||nm)}</b><span>${esc(sub)}</span></span></button><div class="amt ${t.type}">${sign}${money(t.amt)}</div><button class="del" data-a="del" data-id="${esc(t.id)}" aria-label="Delete transaction">✕</button></div>`};
+const segHTML=(list,cur,attr)=>list.map(a=>`<button class="${a.id===cur?'on':''}" data-${attr}="${esc(a.id)}">${a.ic?esc(a.ic)+' ':''}${esc(a.nm)}</button>`).join('');
+const ALL={id:'all',ic:'👛',nm:'All'};
+function setScope(id){S.sc=id;LS.set(SCOPE,id)}
 
 function renderAccounts(){
-  const bal=id=>S.tx.filter(t=>(t.acct||'a1')===id).reduce((s,t)=>s+(t.type==='i'?t.amt:-t.amt),0);
-  $('#hAcc').innerHTML=S.A.map(a=>`<button class="acard ${a.id===S.acc?'on':''}" data-ac="${a.id}"><span class="ic">${esc(a.ic)}</span><span><small>${esc(a.nm)}</small><b>${money(bal(a.id))}</b></span></button>`).join('')+'<button class="acard plus" data-a="newacc"><span class="ic">＋</span><span><b>New account</b></span></button>';
-  const tabs=S.A.map(a=>`<button class="${a.id===S.acc?'on':''}" data-ac="${a.id}">${esc(a.ic)} ${esc(a.nm)}</button>`).join('');
+  const card=(id,ic,nm,bal)=>`<button class="acard ${id===S.sc?'on':''} ${id==='all'?'wide':''}" data-ac="${esc(id)}"><span class="ic">${esc(ic)}</span><span><small>${esc(nm)}</small><b>${money(bal)}</b></span></button>`;
+  $('#hAcc').innerHTML=card('all','👛','All accounts',S.A.reduce((s,a)=>s+balOf(a.id),0))
+    +S.A.map(a=>card(a.id,a.ic,a.nm,balOf(a.id))).join('')+'<button class="acard plus" data-a="newacc"><span class="ic">＋</span><span><b>New account</b></span></button>';
+  const tabs=segHTML([ALL,...S.A],S.sc,'ac');
   $$('.acctabs').forEach(el=>el.innerHTML=tabs);
 }
 function renderHome(){
-  const a=acctOf(S.acc),n=new Date(),own=txOf(),s=sums(own.filter(t=>t.date.startsWith(mkey(n))));
-  $('#hLbl').textContent=a.nm+' • '+n.toLocaleDateString('en-US',{month:'long'})+' balance';
+  const n=new Date(),own=txOf(),s=sums(own.filter(t=>t.date.startsWith(mkey(n))));
+  $('#hLbl').textContent=(S.sc==='all'?'All accounts':acctOf(S.sc).nm)+' • '+n.toLocaleDateString('en-US',{month:'long'})+' balance';
   $('#hBal').textContent=money(s.i-s.e);$('#hIn').textContent=money(s.i);$('#hEx').textContent=money(s.e);
+  $('#hTr').hidden=!s.t;$('#hTr').textContent='🔁 Internal transfers '+money(s.t)+' (not counted)';
   const r=sorted(own).slice(0,6);
   $('#hList').innerHTML=r.length?r.map(itemHTML).join(''):'<div class="empty">No transactions yet.<br>Tap “Add” below to log your first one.</div>';
 }
@@ -100,26 +120,66 @@ function range(){
   if(S.smode==='r')return[$('#rF').value||'0000-01-01',$('#rT').value||'9999-12-31'];
   const l=new Date(S.mo.getFullYear(),S.mo.getMonth()+1,0);return[mkey(S.mo)+'-01',ymd(l)];
 }
+const STABS={
+  i:['Income by source','Money that came from outside, straight into your accounts.'],
+  e:['Spending by category','All money that left your accounts, external transfers included.'],
+  x:['External transfers by category','Transfers to other people. Already counted inside Expense.'],
+  t:['Between which accounts','Transfers between your own accounts. Not counted as income or expense.']
+};
 function renderStat(){
-  const[f,t]=range(),l=txOf().filter(x=>x.date>=f&&x.date<=t),s=sums(l),ex=l.filter(x=>x.type==='e');
+  const[f,t]=range(),l=txOf().filter(x=>x.date>=f&&x.date<=t),s=sums(l),tab=S.stab,over=tab==='o';
   $('#sIn').textContent=money(s.i);$('#sEx').textContent=money(s.e);$('#sBl').textContent=money(s.i-s.e);
-  const by={};ex.forEach(x=>by[x.cat]=(by[x.cat]||0)+x.amt);
+  $$('#sTabs button').forEach(b=>b.classList.toggle('on',b.dataset.st===tab));
+  const part=l.filter(x=>over||tab==='e'?x.type==='e':tab==='x'?x.type==='e'&&x.ext:x.type===tab);
+  const total=part.reduce((a,x)=>a+x.amt,0),big=part.slice().sort((a,b)=>b.amt-a.amt)[0];
+  const by={},nm={};
+  part.forEach(x=>{
+    const k=x.type==='t'?x.acct+'>'+x.to:x.cat,c=cof(x);
+    by[k]=(by[k]||0)+x.amt;nm[k]=esc(x.type==='t'?'🔁 '+route(x):c.ic+' '+c.nm);
+  });
   const ks=Object.keys(by).sort((a,b)=>by[b]-by[a]);
-  const nm=k=>{const c=S.C.e.find(c=>c.id===k)||{ic:'📦',nm:'Other'};return esc(c.ic+' '+c.nm)};
   const today=ymd(new Date());let end=t<today?t:today;if(end<f)end=t;
   const days=Math.max(1,Math.round((new Date(end)-new Date(f))/864e5)+1);
-  const big=ex.slice().sort((a,b)=>b.amt-a.amt)[0];
   const rate=s.i>0?Math.round((s.i-s.e)/s.i*100)+'%':'—';
   const row=(k,v)=>`<div class="st"><span>${k}</span><b>${v}</b></div>`;
-  $('#sStats').innerHTML=l.length
-    ?row('Transactions',l.length)+row('Avg. daily spending',money(s.e/days))+row('Savings rate',rate)+(ks.length?row('Top category',nm(ks[0])):'')+(big?row('Largest expense',money(big.amt)):'')
-    :'<div class="empty">No transactions in this period.</div>';
+  let rows;
+  if(over)rows=row('Transactions',l.length)+row('Avg. daily spending',money(s.e/days))+row('Savings rate',rate)
+    +(ks.length?row('Top category',nm[ks[0]]):'')+(big?row('Largest expense',money(big.amt)):'')
+    +row('External transfers (in Expense)',money(s.x))+row('Internal transfers (not counted)',money(s.t));
+  else{
+    rows=row('Total',money(total))+row('Transactions',part.length);
+    if(tab==='e')rows+=row('Direct spending',money(s.e-s.x))+row('External transfers',money(s.x));
+    if(tab==='t'&&S.sc!=='all'){
+      const into=part.filter(x=>x.to===S.sc).reduce((a,x)=>a+x.amt,0),n=esc(acctOf(S.sc).nm);
+      rows+=row('Moved into '+n,money(into))+row('Moved out of '+n,money(total-into));
+    }
+    if(tab!=='t'&&big)rows+=row('Largest',money(big.amt));
+  }
+  $('#sStats').innerHTML=(over?l:part).length?rows:'<div class="empty">No transactions in this period.</div>';
+  $('#sHint').hidden=over;$('#sHint').textContent=over?'':STABS[tab][1];
+  $('#sBarT').textContent=STABS[over?'e':tab][0];
+  $('#sBarBox').hidden=!over&&!ks.length;
   $('#sBars').innerHTML=ks.length
-    ?ks.map(k=>`<div class="bar"><div class="t"><span>${nm(k)}</span><span>${money(by[k])}</span></div><div class="tr"><div class="f" style="width:${s.e?by[k]/s.e*100:0}%"></div></div></div>`).join('')
+    ?ks.map(k=>`<div class="bar"><div class="t"><span>${nm[k]}</span><span>${money(by[k])}</span></div><div class="tr"><div class="f" style="width:${total?by[k]/total*100:0}%"></div></div></div>`).join('')
     :'<div class="empty">No spending data.</div>';
+  $('#sList').hidden=over||!part.length;
+  $('#sList').innerHTML=over?'':sorted(part).map(itemHTML).join('');
+}
+const THINT={e:'You paid for something. Counts as expense.',i:'Money came to you from outside. Counts as income.',
+  t:'Moving money between your own accounts. Not counted as income or expense.',x:'Sending money to someone else. Counts as expense.'};
+function renderAdd(){
+  const tr=S.type==='t',others=S.A.filter(a=>a.id!==S.acc);
+  if(!others.some(a=>a.id===S.to))S.to=others[0].id;
+  $$('#tSeg button').forEach(b=>b.classList.toggle('on',b.dataset.t===S.type));
+  $('#tHint').textContent=THINT[S.type];
+  $('#aAccL').textContent=tr||S.type==='x'?'From my account':S.type==='i'?'Received into':'Account';
+  $('#aAcc').innerHTML=segHTML(S.A,S.acc,'fa');$('#aTo').innerHTML=segHTML(others,S.to,'ta');
+  $('#aToBox').hidden=!tr;$('#aCatBox').hidden=tr;
+  $('#aNote').placeholder=S.type==='x'?'e.g. Sent to Nimal':S.type==='i'?'e.g. Salary':tr?'Optional':'e.g. Lunch';
+  renderCats();
 }
 function renderCats(){
-  const l=S.C[S.type];if(!l.find(c=>c.id===S.cat))S.cat=l[0].id;
+  const l=S.C[catKey()];if(!l.find(c=>c.id===S.cat))S.cat=l[0].id;
   $('#aCats').innerHTML=l.map(c=>`<button class="${c.id===S.cat?'on':''}" data-c="${c.id}"><span>${esc(c.ic)}</span>${esc(c.nm)}${S.editC&&c.id[0]==='c'?`<i class="x" data-xc="${c.id}">✕</i>`:''}</button>`).join('')
     +'<button class="plus" data-a="newcat"><span>＋</span>New</button>';
   $('#cEdit').textContent=S.editC?'Done':'Edit';
@@ -128,7 +188,7 @@ function render(){
   $('#today').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});
   const lbl=S.mo.toLocaleDateString('en-US',{year:'numeric',month:'long'});
   $$('.mLbl').forEach(e=>e.textContent=lbl);
-  renderBank();renderAccounts();renderHome();renderHistory();renderStat();renderCats();
+  renderBank();renderAccounts();renderHome();renderHistory();renderStat();renderAdd();
 }
 function go(v){
   S.view=v;
@@ -149,12 +209,74 @@ function setTheme(t){
 function saveTransaction(){
   const a=parseFloat($('#aAmt').value);
   if(!(a>0)){toast('Enter a valid amount');$('#aAmt').focus();return}
-  S.tx.push({id:Date.now(),type:S.type,cat:S.cat,acct:S.acc,amt:a,note:$('#aNote').value.trim(),date:$('#aDate').value||ymd(new Date())});
-  saveTx();$('#aAmt').value='';$('#aNote').value='';toast('Saved');go('home');
+  const base={id:Date.now(),acct:S.acc,amt:a,note:$('#aNote').value.trim(),date:$('#aDate').value||ymd(new Date())};
+  S.tx.push(S.type==='t'?{...base,type:'t',to:S.to}:{...base,type:catKey(),cat:S.cat,...(S.type==='x'?{ext:true}:{})});
+  if(!saveTx()){S.tx.pop();return}
+  if(S.sc!=='all')setScope(S.acc);
+  $('#aAmt').value='';$('#aNote').value='';toast('Saved');go('home');
 }
 async function deleteTx(id){
   if(!await confirmBox('Delete transaction?','This cannot be undone.','Delete',true))return;
   S.tx=S.tx.filter(t=>String(t.id)!==String(id));saveTx();render();toast('Deleted');
+}
+/* ---- internal transfers: recognise both halves so that one transfer is never recorded twice ---- */
+const near=(a,b)=>Math.abs(new Date(a)-new Date(b))<=3*864e5;
+// src {type,amt,date,id?} is one half, seen from account acc. Finds the transfer or the opposite half already recorded.
+function findMatch(src,acc,peer){
+  const from=src.type==='e'?acc:peer,to=src.type==='e'?peer:acc;
+  const l=S.tx.filter(t=>t.amt===src.amt&&t.id!==src.id&&near(t.date,src.date));
+  return l.find(t=>t.type==='t'&&t.acct===from&&t.to===to&&!(t.sms||'').includes(src.type))
+    ||l.find(t=>t.type===(src.type==='e'?'i':'e')&&t.acct===peer);
+}
+// Draws "which of my accounts was the other side" into el; pick() returns {peer,hit}.
+function peerPicker(el,src,acc){
+  const others=S.A.filter(a=>a.id!==acc);
+  let peer=(others.find(a=>(findMatch(src,acc,a.id)||{}).type==='t')||others.find(a=>findMatch(src,acc,a.id))||others[0]).id;
+  const draw=()=>{
+    const h=findMatch(src,acc,peer);
+    el.innerHTML=`<label>${src.type==='e'?'To which of my accounts?':'From which of my accounts?'}</label><div class="seg scroll">${segHTML(others,peer,'pk')}</div>`
+      +(h?`<label class="chk"><input type="checkbox" checked><span>${h.type==='t'?`Already recorded: ${esc(route(h))}, ${fmtDate(h.date)}. Do not add it again.`
+        :`Join with ${h.type==='i'?'+':'−'}${money(h.amt)} in ${esc(acctOf(h.acct).nm)}, ${fmtDate(h.date)}. Both become one transfer.`}</span></label>`:'');
+  };
+  draw();
+  el.onclick=e=>{const b=e.target.closest('[data-pk]');if(b){peer=b.dataset.pk;draw()}};
+  return()=>{const c=el.querySelector('input');return{peer,hit:c&&c.checked?findMatch(src,acc,peer):null}};
+}
+function saveTransfer(src,acc,{peer,hit},sms){
+  const old=S.tx;
+  S.tx=old.filter(t=>t.id!==src.id);
+  if(hit&&hit.type==='t')S.tx=S.tx.map(t=>t===hit?{...t,sms:(t.sms||'')+sms}:t);
+  else{
+    if(hit)S.tx=S.tx.filter(t=>t!==hit);
+    S.tx.push({id:src.id||Date.now(),type:'t',acct:src.type==='e'?acc:peer,to:src.type==='e'?peer:acc,amt:src.amt,
+      note:src.note||(hit&&hit.note)||'',date:src.date,sms:hit?'ei':sms});
+  }
+  if(saveTx())return true;
+  S.tx=old;return false;
+}
+const kinds=type=>type==='e'?[{id:'n',nm:'Expense'},{id:'t',nm:'Internal'},{id:'x',nm:'External'}]:[{id:'n',nm:'Income'},{id:'t',nm:'Internal'}];
+const kindHint=(type,k)=>THINT[k==='n'?type:k];
+
+/* tap a transaction: change an old income/expense into an internal or external transfer */
+function txSheet(id){
+  const t=S.tx.find(x=>String(x.id)===String(id));if(!t)return;
+  const tr=t.type==='t',c=cof(t);let kind=t.ext?'x':'n',pick;
+  sheet(`<h3>${esc(t.note||(tr?route(t):c.nm))}</h3>
+    <div class="st"><span>${esc(tr?route(t):acctOf(t.acct).nm+' • '+c.nm)} • ${fmtDate(t.date)}</span><b class="amt ${t.type}">${money(t.amt)}</b></div>
+    ${tr?`<p class="sm hint">${THINT.t}</p>`:'<label>What was this?</label><div class="seg" id="txK"></div><p class="sm hint" id="txH"></p><div id="txP"></div><button class="btn" id="txOk">Save</button>'}
+    <button class="btn d" data-a="del" data-id="${esc(t.id)}">Delete</button><button class="btn g" data-a="close">Close</button>`);
+  if(tr)return;
+  const draw=()=>{
+    $('#txK').innerHTML=segHTML(kinds(t.type),kind,'k');$('#txH').textContent=kindHint(t.type,kind);
+    $('#txP').hidden=kind!=='t';if(kind==='t')pick=peerPicker($('#txP'),t,t.acct);
+  };
+  draw();
+  $('#txK').onclick=e=>{const b=e.target.closest('button');if(b){kind=b.dataset.k;draw()}};
+  $('#txOk').onclick=()=>{
+    if(kind==='t'){if(!saveTransfer(t,t.acct,pick(),''))return}
+    else{const was=t.ext;t.ext=kind==='x';if(!saveTx()){t.ext=was;return}}
+    closeSheet();render();toast('Saved');
+  };
 }
 function newCatSheet(){
   let pick='📦';
@@ -168,12 +290,12 @@ function newCatSheet(){
   $('#mSave').onclick=()=>{
     const nm=$('#mNm').value.trim(),ic=$('#mIc').value.trim();
     if(!nm||!ic){toast('Enter a name and icon');return}
-    const id='c'+Date.now();S.C[S.type].push({id,ic,nm});S.cat=id;saveCats();closeSheet();renderCats();toast('Saved');
+    const id='c'+Date.now();S.C[catKey()].push({id,ic,nm});S.cat=id;saveCats();closeSheet();renderCats();toast('Saved');
   };
 }
 async function removeCat(id){
   if(!await confirmBox('Delete category?','Past transactions are kept.','Delete',true))return;
-  S.C[S.type]=S.C[S.type].filter(c=>c.id!==id);saveCats();render();
+  S.C[catKey()]=S.C[catKey()].filter(c=>c.id!==id);saveCats();render();
 }
 function settingsSheet(){
   sheet(`<h3>Settings</h3>
@@ -203,21 +325,25 @@ function accountSheet(id,fromManage){
     const nm=$('#mNm').value.trim(),ic=$('#mIc').value.trim();
     if(!nm||!ic){toast('Enter a name and icon');return}
     if(ed){ed.nm=nm;ed.ic=ic}
-    else{const n='x'+Date.now();S.A.push({id:n,ic,nm});S.acc=n;LS.set(CUR,n)}
+    else{const n='x'+Date.now();S.A.push({id:n,ic,nm});S.acc=n;LS.set(CUR,n);setScope(n)}
     saveAccts();render();back();toast('Saved');
   };
   const del=$('#mDel');
   if(del)del.onclick=async()=>{
-    const n=S.tx.filter(t=>(t.acct||'a1')===id).length;
-    if(!await confirmBox('Delete account?',n?`This also deletes its ${n} transaction${n>1?'s':''}. This cannot be undone.`:'This account has no transactions.','Delete',true))return;
-    S.A=S.A.filter(a=>a.id!==id);S.tx=S.tx.filter(t=>(t.acct||'a1')!==id);
+    // a transfer to or from another account stays, so that account keeps its correct balance
+    const live=x=>x!==id&&S.A.some(a=>a.id===x);
+    const keep=t=>t.type==='t'?!touches(t,id)||live(t.acct)||live(t.to):t.acct!==id;
+    const n=S.tx.filter(t=>!keep(t)).length;
+    if(!await confirmBox('Delete account?',n?`This also deletes its ${n} transaction${n>1?'s':''}. This cannot be undone.`:'No income or expense is deleted.','Delete',true))return;
+    S.A=S.A.filter(a=>a.id!==id);S.tx=S.tx.filter(keep);
+    if(S.sc===id)setScope('all');
     if(S.acc===id){S.acc='a1';LS.set(CUR,S.acc)}
     saveAccts();saveTx();render();manageSheet();toast('Deleted');
   };
 }
 function exportData(){
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({version:2,tx:S.tx,cats:S.C,accts:S.A})],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({version:3,tx:S.tx,cats:S.C,accts:S.A})],{type:'application/json'}));
   a.download='expenses-backup-'+ymd(new Date())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('Backup file created');
 }
 function importData(file){
@@ -225,12 +351,13 @@ function importData(file){
   r.onload=()=>{
     try{
       const d=JSON.parse(r.result),list=Array.isArray(d)?d:d.tx;if(!Array.isArray(list))throw 0;
-      S.tx=list.filter(t=>t&&typeof t.date==='string'&&Number.isFinite(+t.amt)&&(t.type==='e'||t.type==='i'))
-        .map(t=>({...t,amt:+t.amt,cat:typeof t.cat==='number'?t.type+t.cat:t.cat,acct:t.acct||'a1'}));
+      S.tx=cleanTx(list);
       if(!Array.isArray(d)){
         if(d.cats&&Array.isArray(d.cats.e)&&Array.isArray(d.cats.i)){S.C=d.cats;saveCats()}
         if(Array.isArray(d.accts)&&d.accts.length){S.A=d.accts;defAccts().forEach(x=>{if(!S.A.find(y=>y.id===x.id))S.A.push(x)});saveAccts()}
       }
+      if(!S.A.some(a=>a.id===S.sc))setScope('all');
+      if(!S.A.some(a=>a.id===S.acc))S.acc='a1';
       saveTx();render();toast('Data restored');
     }catch(x){toast('Invalid file')}
   };
@@ -273,7 +400,8 @@ function reviewSheet(pid){
     <p class="sm">A/C …${esc(p.no)} • Bank balance ${money(p.bal)}</p>
     ${p.dup?'<p class="warn">⚠️ Same as an earlier message. Check that it is not already recorded.</p>':''}
     <label>Account</label><div class="seg scroll" id="bkAcc"></div>
-    <label>${p.type==='e'?'What was it spent on?':'Where did it come from?'}</label><div class="cats" id="bkCats"></div>
+    <label>What was this?</label><div class="seg" id="bkK"></div><p class="sm hint" id="bkH"></p><div id="bkP"></div>
+    <div id="bkC"><label>${p.type==='e'?'What was it spent on?':'Where did it come from?'}</label><div class="cats" id="bkCats"></div></div>
     <label for="bkNote">Note</label><input id="bkNote" type="text" maxlength="60" placeholder="e.g. Lunch" autocomplete="off">
     <label for="bkDate">Date</label><input id="bkDate" type="date" value="${esc(p.date)}">
     <button class="btn" id="bkOk">Confirm</button>
@@ -281,15 +409,29 @@ function reviewSheet(pid){
     <button class="btn d" id="bkDel">Remove without saving</button>`);
   const drawAcc=()=>$('#bkAcc').innerHTML=S.A.map(a=>`<button class="${a.id===acc?'on':''}" data-ba="${esc(a.id)}">${esc(a.ic)} ${esc(a.nm)}</button>`).join('');
   const drawCats=()=>$('#bkCats').innerHTML=cats.map(c=>`<button class="${c.id===cat?'on':''}" data-bc="${esc(c.id)}"><span>${esc(c.ic)}</span>${esc(c.nm)}</button>`).join('');
-  drawAcc();drawCats();
-  $('#bkAcc').onclick=e=>{const b=e.target.closest('button');if(b){acc=b.dataset.ba;drawAcc()}};
+  // the other half of a transfer that is already recorded: suggest Internal
+  let kind='n',pick;
+  const src=()=>({type:p.type,amt:p.amt,date:$('#bkDate').value||p.date,note:$('#bkNote').value.trim()});
+  const guess=()=>{if(S.A.some(a=>a.id!==acc&&(findMatch(src(),acc,a.id)||{}).type==='t'))kind='t'};
+  const drawKind=()=>{
+    $('#bkK').innerHTML=segHTML(kinds(p.type),kind,'k');$('#bkH').textContent=kindHint(p.type,kind);
+    $('#bkP').hidden=kind!=='t';$('#bkC').hidden=kind==='t';
+    if(kind==='t')pick=peerPicker($('#bkP'),src(),acc);
+  };
+  guess();drawAcc();drawCats();drawKind();
+  $('#bkK').onclick=e=>{const b=e.target.closest('button');if(b){kind=b.dataset.k;drawKind()}};
+  $('#bkDate').onchange=drawKind;
+  $('#bkAcc').onclick=e=>{const b=e.target.closest('button');if(b){acc=b.dataset.ba;guess();drawAcc();drawKind()}};
   $('#bkCats').onclick=e=>{const b=e.target.closest('button');if(b){cat=b.dataset.bc;drawCats()}};
   const next=()=>{render();if(S.inbox.length)reviewSheet(S.inbox[0].pid);else closeSheet()};
   $('#bkLater').onclick=closeSheet;
   $('#bkOk').onclick=()=>{
-    if(!cat){toast('Pick a category');return}
-    S.tx.push({id:Date.now(),type:p.type,cat,acct:acc,amt:p.amt,note:$('#bkNote').value.trim(),date:$('#bkDate').value||p.date});
-    if(!saveTx()){S.tx.pop();return}
+    if(kind==='t'){if(!saveTransfer(src(),acc,pick(),p.type))return}
+    else{
+      if(!cat){toast('Pick a category');return}
+      S.tx.push({id:Date.now(),...src(),cat,acct:acc,...(kind==='x'?{ext:true}:{})});
+      if(!saveTx()){S.tx.pop();return}
+    }
     map[p.no]=acc;LS.set(BMAP,map);dropPending(p);toast('Saved');next();
   };
   $('#bkDel').onclick=async()=>{
@@ -422,8 +564,12 @@ document.addEventListener('click',e=>{
   if(d.v)go(d.v);
   else if(d.ea)accountSheet(d.ea,true);
   else if(d.bp)reviewSheet(d.bp);
-  else if(d.ac){S.acc=d.ac;LS.set(CUR,S.acc);render()}
-  else if(d.t){S.type=d.t;$$('#tSeg button').forEach(x=>x.classList.toggle('on',x===b));renderCats()}
+  else if(d.tx)txSheet(d.tx);
+  else if(d.ac){setScope(d.ac);if(d.ac!=='all'){S.acc=d.ac;LS.set(CUR,S.acc)}render()}
+  else if(d.fa){S.acc=d.fa;LS.set(CUR,S.acc);renderAdd()}
+  else if(d.ta){S.to=d.ta;renderAdd()}
+  else if(d.st){S.stab=d.st;renderStat()}
+  else if(d.t){S.type=d.t;renderAdd()}
   else if(d.sm){S.smode=d.sm;$$('#sSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#sMo').hidden=S.smode==='r';$('#sRg').hidden=S.smode==='m';renderStat()}
   else if(d.c){S.cat=d.c;renderCats()}
   else if(d.m){S.mo=new Date(S.mo.getFullYear(),S.mo.getMonth()+ +d.m,1);render()}

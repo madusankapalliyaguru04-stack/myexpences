@@ -71,20 +71,23 @@
         <div class="l" id="hLbl"></div>
         <div class="n" id="hBal">Rs. 0</div>
         <div class="row"><div>Income<b id="hIn">0</b></div><div>Expense<b id="hEx">0</b></div></div>
+        <div class="tr" id="hTr" hidden></div>
       </div>
       <h2>Recent transactions</h2>
       <div class="card" id="hList"></div>
     </section>
 
     <section class="view" id="v-add">
-      <div class="seg" id="tSeg"><button class="on" data-t="e">Expense</button><button data-t="i">Income</button></div>
+      <div class="seg" id="tSeg"><button class="on" data-t="e">Expense</button><button data-t="i">Income</button><button data-t="t">Internal</button><button data-t="x">External</button></div>
+      <p class="sm hint" id="tHint"></p>
       <div class="card">
-        <label>Account</label>
-        <div class="seg acctabs"></div>
+        <label id="aAccL">Account</label>
+        <div class="seg scroll" id="aAcc"></div>
+        <div id="aToBox" hidden><label>To my account</label><div class="seg scroll" id="aTo"></div></div>
         <label for="aAmt">Amount (Rs.)</label>
         <input id="aAmt" class="big" type="number" inputmode="decimal" step="any" placeholder="0.00" min="0">
-        <div class="lh"><label>Category</label><a data-a="editcats" id="cEdit">Edit</a></div>
-        <div class="cats" id="aCats"></div>
+        <div id="aCatBox"><div class="lh"><label>Category</label><a data-a="editcats" id="cEdit">Edit</a></div>
+        <div class="cats" id="aCats"></div></div>
         <label for="aNote">Note</label>
         <input id="aNote" type="text" maxlength="60" placeholder="e.g. Lunch" autocomplete="off">
         <label for="aDate">Date</label>
@@ -107,8 +110,11 @@
       <div class="mo" id="sMo"><button class="ib" data-m="-1" aria-label="Previous month">‹</button><b class="mLbl"></b><button class="ib" data-m="1" aria-label="Next month">›</button></div>
       <div class="dr" id="sRg" hidden><div><label for="rF">From</label><input id="rF" type="date"></div><div><label for="rT">To</label><input id="rT" type="date"></div></div>
       <div class="card"><div class="tot"><div>Income<b id="sIn"></b></div><div>Expense<b id="sEx"></b></div><div>Balance<b id="sBl"></b></div></div></div>
+      <div class="seg tabs" id="sTabs"><button class="on" data-st="o">Overview</button><button data-st="i">Income</button><button data-st="e">Expense</button><button data-st="x">External</button><button data-st="t">Internal</button></div>
+      <p class="sm hint" id="sHint" hidden></p>
       <div class="card" id="sStats"></div>
-      <div class="card"><b>Spending by category</b><div id="sBars"></div></div>
+      <div class="card" id="sBarBox"><b id="sBarT"></b><div id="sBars"></div></div>
+      <div class="card" id="sList" hidden></div>
     </section>
   </main>
 

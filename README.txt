@@ -4,8 +4,12 @@ A simple offline-first expense manager (HTML, CSS, vanilla JavaScript). No backe
 data is stored on your device (localStorage) and works fully offline as an installable app (PWA).
 
 Features
-- Two separate accounts (default: Cash and Bank, renameable in Settings). Home, History,
-  Summary and Add all work on the selected account only.
+- Any number of accounts (default: Cash and Bank). Home, History and Summary show all accounts
+  together or one selected account.
+- Internal transfers (between your own accounts) move the balances but are never counted as
+  income or expense. External transfers (to someone else) count as expense.
+- Summary tabs: Overview, Income, Expense, External, Internal
+- Tap an old transaction to turn it into an internal or external transfer
 - Income / expense tracking with custom categories
 - Monthly and date-range summaries with category breakdown
 - Light / dark theme
