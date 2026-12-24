@@ -4,11 +4,11 @@
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 html,body{height:100%;background:var(--bg);overscroll-behavior:none}
-html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html{touch-action:pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{color:var(--tx);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:15px;line-height:1.5;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:default}
 img,button{-webkit-user-drag:none}
-button{font:inherit;color:inherit;touch-action:manipulation}
+button{font:inherit;color:inherit;touch-action:pan-y}
 input,select,textarea{-webkit-user-select:text;user-select:text}
 button:active{opacity:.7}
 
@@ -98,9 +98,8 @@ input.big{font-size:26px;font-weight:700}
 .acard.plus{border-style:dashed;background:none;color:var(--mu)}
 .acard.plus .ic{background:var(--acs);color:var(--ac);font-weight:700}
 .acard.mrow{width:100%;margin-bottom:8px}
-.seg.acctabs,.seg.scroll{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.seg.acctabs::-webkit-scrollbar,.seg.scroll::-webkit-scrollbar{display:none}
-.seg.acctabs button,.seg.scroll button{flex:1 0 auto;padding:10px 14px}
+.seg.acctabs,.seg.scroll{flex-wrap:wrap}
+.seg.acctabs button,.seg.scroll button{flex:1 0 auto;max-width:100%;padding:10px 14px}
 
 /* ---- bank SMS inbox ---- */
 textarea{resize:vertical;margin-top:10px}
@@ -120,3 +119,51 @@ nav button{position:relative}
 #tSeg button{padding:10px 4px}
 .chk{display:flex;gap:10px;align-items:flex-start;color:var(--tx);background:var(--acs);border-radius:14px;padding:12px}
 .chk input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--ac)}
+
+/* ---- behave like an app: nothing moves sideways, only the content scrolls ---- */
+html,body{position:fixed;inset:0;width:100%;overflow:hidden}
+main,#sheetBody{overflow-x:hidden;overscroll-behavior:none;touch-action:pan-y;scrollbar-width:none}
+main::-webkit-scrollbar,#sheetBody::-webkit-scrollbar{display:none}
+.dr>div{min-width:0}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:50px}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.dr input{padding:13px 10px;font-size:16px}
+
+/* ---- modern look ---- */
+:root{--c1:#0E9C7F;--c2:#D4483B}
+:root[data-theme="dark"]{--c1:#1FA587;--c2:#E0604F}
+.bal{background:linear-gradient(135deg,#0E7C66,#085243);color:#fff;box-shadow:0 12px 28px rgba(8,82,67,.28)}
+:root[data-theme="dark"] .bal{background:linear-gradient(135deg,#1B6655,#123F36);box-shadow:none}
+:root[data-theme="dark"] .bal .row>div{background:rgba(255,255,255,.1)}
+nav{margin:0 12px calc(8px + env(safe-area-inset-bottom,0px));border:1px solid var(--bd);border-radius:24px;padding:8px;box-shadow:var(--sh)}
+nav svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav button:not(.add).on i{background:var(--acs)}
+nav button:not(.add) i{padding:3px 14px;border-radius:14px;transition:background .2s}
+button{transition:transform .12s}
+button:active{opacity:.8;transform:scale(.97)}
+.view.on{animation:vIn .22s ease-out}
+@keyframes vIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#sheet.on{animation:fIn .2s}
+#sheet.on #sheetBody{animation:sIn .26s cubic-bezier(.2,.8,.2,1)}
+@keyframes fIn{from{opacity:0}}
+@keyframes sIn{from{transform:translateY(100%)}}
+#sheetBody::before{content:"";display:block;width:40px;height:5px;border-radius:3px;background:var(--bd);margin:-4px auto 12px}
+#hQ{margin-bottom:6px;background:var(--sf)}
+.day{display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:var(--mu);margin:14px 4px 6px}
+#mList .card{padding:6px 16px}
+#mList .empty{padding:28px 10px}
+.item .m span{display:block;line-height:1.35}
+.tot b{font-size:12.5px;overflow-wrap:anywhere}
+.bar small{color:var(--mu)}
+.tl{display:flex;justify-content:space-between;align-items:center;font-size:14px}
+.tl span{font-size:12px;color:var(--mu)}
+.tl i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 5px 0 10px}
+.c1{background:var(--c1)}.c2{background:var(--c2)}
+.top{font-size:11px;color:var(--mu);border-bottom:1px solid var(--bd);margin-top:8px}
+.tm{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.tm button{border:0;background:none;padding:0 0 6px;font-size:12px;color:var(--mu);border-radius:0 0 10px 10px;cursor:pointer;min-width:0}
+.tm button.on{background:var(--acs);color:var(--tx);font-weight:700}
+.tm .cols{display:flex;justify-content:center;align-items:flex-end;gap:2px;height:110px;border-bottom:1px solid var(--bd);margin-bottom:5px}
+.tm .cols i{width:14px;border-radius:4px 4px 0 0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:350px){.seg.tabs button{font-size:11.5px}#tSeg button{font-size:14px}}

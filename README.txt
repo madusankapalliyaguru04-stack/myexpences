@@ -18,6 +18,10 @@ Features
   Automatic with an iPhone shortcut and your own Google Apps Script (see BANK-SMS-SETUP.md),
   or paste messages by hand. Without a sync link nothing leaves your device.
 
+- Six-month income / expense chart, searchable history grouped by day
+
+Releasing: raise the version number in sw.js and the ?v= numbers in index.html together.
+
 Files
 - index.html  app shell
 - styles.css  styles

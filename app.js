@@ -14,7 +14,7 @@ const money=n=>'Rs. '+Number(n).toLocaleString('en-US',{maximumFractionDigits:2}
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const mkey=d=>ymd(d).slice(0,7);
-const fmtDate=s=>{const[p,q,r]=s.split('-');return new Date(+p,+q-1,+r).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
+const fmtDate=s=>{const[p,q,r]=s.split('-');return new Date(+p,+q-1,+r).toLocaleDateString('en-US',{month:'short',day:'numeric',...(+p===new Date().getFullYear()?{}:{year:'numeric'})})};
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 /* ================= defaults & state ================= */
@@ -86,10 +86,10 @@ function confirmBox(title,msg,okLabel,danger){
 }
 
 /* ================= rendering ================= */
-const itemHTML=t=>{
+const itemHTML=(t,noDate)=>{
   const c=cof(t),tr=t.type==='t',v=S.sc==='all'?0:effect(t,S.sc);
   const ic=tr?'🔁':c.ic,nm=tr?route(t):c.nm;
-  const sub=[t.note?nm:'',tr?'Internal':S.sc==='all'?acctOf(t.acct).nm:'',t.ext?'External':'',fmtDate(t.date)].filter(Boolean).join(' • ');
+  const sub=[t.note?nm:'',tr?'Internal':S.sc==='all'?acctOf(t.acct).nm:'',t.ext?'External':'',noDate===true?'':fmtDate(t.date)].filter(Boolean).join(' • ');
   const sign=tr?(v>0?'+':v<0?'−':''):t.type==='e'?'−':'+';
   return`<div class="item"><button class="itx" data-tx="${esc(t.id)}"><span class="ic">${esc(ic)}</span><span class="m"><b>${esc(t.note||nm)}</b><span>${esc(sub)}</span></span></button><div class="amt ${t.type}">${sign}${money(t.amt)}</div><button class="del" data-a="del" data-id="${esc(t.id)}" aria-label="Delete transaction">✕</button></div>`};
 const segHTML=(list,cur,attr)=>list.map(a=>`<button class="${a.id===cur?'on':''}" data-${attr}="${esc(a.id)}">${a.ic?esc(a.ic)+' ':''}${esc(a.nm)}</button>`).join('');
@@ -114,11 +114,30 @@ function renderHome(){
 function renderHistory(){
   const l=sorted(txOf().filter(t=>t.date.startsWith(mkey(S.mo)))),s=sums(l);
   $('#hsIn').textContent=money(s.i);$('#hsEx').textContent=money(s.e);$('#hsBl').textContent=money(s.i-s.e);
-  $('#mList').innerHTML=l.length?l.map(itemHTML).join(''):'<div class="empty">No transactions this month.</div>';
+  const q=$('#hQ').value.trim().toLowerCase(),days={};
+  l.filter(t=>!q||[t.note,t.type==='t'?'internal '+route(t):cof(t).nm+' '+acctOf(t.acct).nm,t.ext?'external':'',t.amt].join(' ').toLowerCase().includes(q))
+    .forEach(t=>(days[t.date]=days[t.date]||[]).push(t));
+  const n=new Date(),today=ymd(n),yest=ymd(new Date(n.getFullYear(),n.getMonth(),n.getDate()-1));
+  $('#mList').innerHTML=Object.keys(days).map(d=>{
+    const x=sums(days[d]),net=x.i-x.e;
+    return`<div class="day"><span>${d===today?'Today':d===yest?'Yesterday':fmtDate(d)}</span><span>${x.i||x.e?(net<0?'−':'+')+money(Math.abs(net)):''}</span></div><div class="card">${days[d].map(t=>itemHTML(t,true)).join('')}</div>`;
+  }).join('')||`<div class="card empty">${q?'Nothing found.':'No transactions this month.'}</div>`;
 }
 function range(){
   if(S.smode==='r')return[$('#rF').value||'0000-01-01',$('#rT').value||'9999-12-31'];
   const l=new Date(S.mo.getFullYear(),S.mo.getMonth()+1,0);return[mkey(S.mo)+'-01',ymd(l)];
+}
+/* income and expense for six months; tapping a month opens it */
+function renderTrend(){
+  const box=$('#sTrend');box.hidden=S.smode==='r'||S.stab!=='o';if(box.hidden)return;
+  const n=new Date(),ago=(n.getFullYear()-S.mo.getFullYear())*12+n.getMonth()-S.mo.getMonth();
+  const end=ago>=0&&ago<6?n:S.mo,own=txOf(),ms=[];
+  for(let k=5;k>=0;k--){const d=new Date(end.getFullYear(),end.getMonth()-k,1);ms.push({d,k:mkey(d),...sums(own.filter(t=>t.date.startsWith(mkey(d))))})}
+  const max=Math.max(...ms.map(m=>Math.max(m.i,m.e))),h=v=>v?Math.max(2,v/max*100):0;
+  const short=v=>v.toLocaleString('en-US',{notation:v>=10000?'compact':'standard',maximumFractionDigits:1});
+  if(!max){box.hidden=true;return}
+  box.innerHTML=`<div class="tl"><b>Last 6 months</b><span><i class="c1"></i>Income<i class="c2"></i>Expense</span></div>
+    <div class="top">Rs. ${short(max)}</div><div class="tm">${ms.map(m=>`<button class="${m.k===mkey(S.mo)?'on':''}" data-mo="${m.k}" aria-label="${m.d.toLocaleDateString('en-US',{month:'long',year:'numeric'})}: income ${money(m.i)}, expense ${money(m.e)}"><span class="cols"><i class="c1" style="height:${h(m.i)}%"></i><i class="c2" style="height:${h(m.e)}%"></i></span>${m.d.toLocaleDateString('en-US',{month:'short'})}</button>`).join('')}</div>`;
 }
 const STABS={
   i:['Income by source','Money that came from outside, straight into your accounts.'],
@@ -127,6 +146,7 @@ const STABS={
   t:['Between which accounts','Transfers between your own accounts. Not counted as income or expense.']
 };
 function renderStat(){
+  renderTrend();
   const[f,t]=range(),l=txOf().filter(x=>x.date>=f&&x.date<=t),s=sums(l),tab=S.stab,over=tab==='o';
   $('#sIn').textContent=money(s.i);$('#sEx').textContent=money(s.e);$('#sBl').textContent=money(s.i-s.e);
   $$('#sTabs button').forEach(b=>b.classList.toggle('on',b.dataset.st===tab));
@@ -142,8 +162,11 @@ function renderStat(){
   const days=Math.max(1,Math.round((new Date(end)-new Date(f))/864e5)+1);
   const rate=s.i>0?Math.round((s.i-s.e)/s.i*100)+'%':'—';
   const row=(k,v)=>`<div class="st"><span>${k}</span><b>${v}</b></div>`;
+  const prev=S.smode==='m'?sums(txOf().filter(x=>x.date.startsWith(mkey(new Date(S.mo.getFullYear(),S.mo.getMonth()-1,1))))).e:0;
+  const diff=prev?Math.round((s.e-prev)/prev*100):0;
   let rows;
   if(over)rows=row('Transactions',l.length)+row('Avg. daily spending',money(s.e/days))+row('Savings rate',rate)
+    +(prev?row('Spending vs previous month',diff>0?'▲ '+diff+'% more':diff<0?'▼ '+-diff+'% less':'Same'):'')
     +(ks.length?row('Top category',nm[ks[0]]):'')+(big?row('Largest expense',money(big.amt)):'')
     +row('External transfers (in Expense)',money(s.x))+row('Internal transfers (not counted)',money(s.t));
   else{
@@ -160,7 +183,7 @@ function renderStat(){
   $('#sBarT').textContent=STABS[over?'e':tab][0];
   $('#sBarBox').hidden=!over&&!ks.length;
   $('#sBars').innerHTML=ks.length
-    ?ks.map(k=>`<div class="bar"><div class="t"><span>${nm[k]}</span><span>${money(by[k])}</span></div><div class="tr"><div class="f" style="width:${total?by[k]/total*100:0}%"></div></div></div>`).join('')
+    ?ks.map(k=>`<div class="bar"><div class="t"><span>${nm[k]}</span><span>${money(by[k])} <small>${Math.round(by[k]/total*100)}%</small></span></div><div class="tr"><div class="f" style="width:${total?by[k]/total*100:0}%"></div></div></div>`).join('')
     :'<div class="empty">No spending data.</div>';
   $('#sList').hidden=over||!part.length;
   $('#sList').innerHTML=over?'':sorted(part).map(itemHTML).join('');
@@ -570,6 +593,7 @@ document.addEventListener('click',e=>{
   else if(d.ta){S.to=d.ta;renderAdd()}
   else if(d.st){S.stab=d.st;renderStat()}
   else if(d.t){S.type=d.t;renderAdd()}
+  else if(d.mo){const[y,m]=d.mo.split('-');S.mo=new Date(+y,+m-1,1);render()}
   else if(d.sm){S.smode=d.sm;$$('#sSeg button').forEach(x=>x.classList.toggle('on',x===b));$('#sMo').hidden=S.smode==='r';$('#sRg').hidden=S.smode==='m';renderStat()}
   else if(d.c){S.cat=d.c;renderCats()}
   else if(d.m){S.mo=new Date(S.mo.getFullYear(),S.mo.getMonth()+ +d.m,1);render()}
@@ -597,10 +621,27 @@ document.addEventListener('click',e=>{
 $('#sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeSheet()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 $('#imp').onchange=e=>{const f=e.target.files[0];if(f)importData(f);e.target.value=''};
+$('#hQ').oninput=renderHistory;
 $('#rF').onchange=$('#rT').onchange=renderStat;
 
 /* app-like behaviour: no pinch zoom, no context menu */
 ['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,e=>e.preventDefault()));
+/* only the content area and the open sheet may scroll, and only up and down */
+document.addEventListener('touchmove',e=>{if(e.cancelable&&(e.touches.length>1||!e.target.closest('main,#sheetBody')))e.preventDefault()},{passive:false});
+/* swipe a sheet down to close it */
+{
+  const el=$('#sheetBody');let y0=null,dy=0;
+  el.addEventListener('touchstart',e=>{y0=el.scrollTop<=0&&!e.target.closest('input,textarea')?e.touches[0].clientY:null;dy=0},{passive:true});
+  el.addEventListener('touchmove',e=>{
+    if(y0===null)return;
+    dy=e.touches[0].clientY-y0;
+    if(dy<=0||el.scrollTop>0){y0=null;dy=0;el.style.transform='';return}
+    if(e.cancelable)e.preventDefault();
+    el.style.transform=`translateY(${dy}px)`;
+  },{passive:false});
+  const end=()=>{el.style.transform='';if(y0!==null&&dy>110)closeSheet();y0=null;dy=0};
+  el.addEventListener('touchend',end);el.addEventListener('touchcancel',()=>{dy=0;end()});
+}
 document.addEventListener('contextmenu',e=>{if(!e.target.closest('input,textarea'))e.preventDefault()});
 
 /* ================= init ================= */
@@ -615,6 +656,12 @@ document.addEventListener('visibilitychange',async()=>{if(!document.hidden){chec
 setInterval(checkNet,30000);checkNet();
 
 if('serviceWorker' in navigator){
+  // a new version took over: reload at once, or later if something is being typed
+  let stale=false;const had=!!navigator.serviceWorker.controller;
+  const busy=()=>$('#sheet').classList.contains('on')||$('#aAmt').value||$('#aNote').value;
+  const refresh=()=>{if(stale&&!busy()){stale=false;location.reload()}};
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had){stale=true;refresh()}});
+  document.addEventListener('visibilitychange',()=>{refresh();if(!document.hidden)navigator.serviceWorker.getRegistration().then(r=>r&&r.update()).catch(()=>{})});
   navigator.serviceWorker.register('sw.js').then(async()=>{const r=await swReg();regPeriodic(r);runCheck(r)}).catch(()=>{});
 }
 if(new URLSearchParams(location.search).get('v')==='stat')go('stat');

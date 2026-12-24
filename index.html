@@ -41,7 +41,7 @@
 @keyframes spRise{0%{transform:translateY(0) rotate(0);opacity:0}15%{opacity:.5}100%{transform:translateY(-105vh) rotate(40deg);opacity:0}}
 @media (prefers-reduced-motion:reduce){#splash *,#splash *::before,#splash *::after{animation:none!important}}
 </style>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <div id="splash" role="status" aria-live="polite" aria-label="Loading">
@@ -101,7 +101,8 @@
       <div class="seg acctabs"></div>
       <div class="mo"><button class="ib" data-m="-1" aria-label="Previous month">‹</button><b class="mLbl"></b><button class="ib" data-m="1" aria-label="Next month">›</button></div>
       <div class="card"><div class="tot"><div>Income<b id="hsIn"></b></div><div>Expense<b id="hsEx"></b></div><div>Balance<b id="hsBl"></b></div></div></div>
-      <div class="card" id="mList"></div>
+      <input id="hQ" type="search" placeholder="🔍 Search this month" aria-label="Search this month" autocomplete="off">
+      <div id="mList"></div>
     </section>
 
     <section class="view" id="v-stat">
@@ -112,6 +113,7 @@
       <div class="card"><div class="tot"><div>Income<b id="sIn"></b></div><div>Expense<b id="sEx"></b></div><div>Balance<b id="sBl"></b></div></div></div>
       <div class="seg tabs" id="sTabs"><button class="on" data-st="o">Overview</button><button data-st="i">Income</button><button data-st="e">Expense</button><button data-st="x">External</button><button data-st="t">Internal</button></div>
       <p class="sm hint" id="sHint" hidden></p>
+      <div class="card" id="sTrend" hidden></div>
       <div class="card" id="sStats"></div>
       <div class="card" id="sBarBox"><b id="sBarT"></b><div id="sBars"></div></div>
       <div class="card" id="sList" hidden></div>
@@ -119,10 +121,10 @@
   </main>
 
   <nav>
-    <button class="on" data-v="home"><i>🏠</i>Home<em class="nb" id="nb" hidden></em></button>
-    <button data-v="hist"><i>🧾</i>History</button>
-    <button class="add" data-v="add"><i>＋</i>Add</button>
-    <button data-v="stat"><i>📊</i>Summary</button>
+    <button class="on" data-v="home"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></i>Home<em class="nb" id="nb" hidden></em></button>
+    <button data-v="hist"><i><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></i>History</button>
+    <button class="add" data-v="add"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></i>Add</button>
+    <button data-v="stat"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8M12 20V4M19 20v-5"/></svg></i>Summary</button>
   </nav>
 </div>
 
@@ -130,7 +132,7 @@
 <div id="toast"></div>
 <input type="file" id="imp" accept=".json,application/json" hidden>
 
-<script src="core.js"></script>
-<script src="app.js"></script>
+<script src="core.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
